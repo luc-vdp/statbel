@@ -1,6 +1,9 @@
 import os
+import tempfile
 from pathlib import Path
 
+from azure.identity import DefaultAzureCredential
+from azure.storage.blob import BlobServiceClient
 import plotly.graph_objects as go
 import pyarrow.parquet as pq
 from dash import Dash, Input, Output, dcc, html
@@ -13,6 +16,7 @@ DATA_PATH = Path(
         Path(__file__).parent / "data" / "OPENDATA_MAP_2017-2024.parquet",
     )
 )
+DATA_CACHE_PATH = Path(tempfile.gettempdir()) / "statbel" / "accidents.parquet"
 BELGIAN_BOUNDS = (2.4, 6.5, 49.4, 51.6)
 CLASS_COLORS = {
     "met lichtgewonden": "#277da1",
@@ -20,6 +24,56 @@ CLASS_COLORS = {
     "Met doden": "#d1495b",
     "dodelijk gewonden": "#772e25",
 }
+
+
+def resolve_data_path() -> Path:
+    configured_path = os.environ.get("STATBEL_DATA_PATH")
+    if configured_path:
+        path = Path(configured_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"Accident dataset not found at {path}.")
+        return path
+    if DATA_PATH.is_file():
+        return DATA_PATH
+
+    account_url = os.environ.get("STATBEL_STORAGE_ACCOUNT_URL")
+    container_name = os.environ.get("STATBEL_BLOB_CONTAINER")
+    blob_name = os.environ.get("STATBEL_BLOB_NAME")
+    if not all((account_url, container_name, blob_name)):
+        raise FileNotFoundError(
+            f"Accident dataset not found at {DATA_PATH}. For Azure Blob Storage, "
+            "set STATBEL_STORAGE_ACCOUNT_URL, STATBEL_BLOB_CONTAINER, and "
+            "STATBEL_BLOB_NAME."
+        )
+    if DATA_CACHE_PATH.is_file():
+        return DATA_CACHE_PATH
+
+    DATA_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=DATA_CACHE_PATH.parent,
+        prefix="accidents-",
+        suffix=".parquet",
+        delete=False,
+    ) as temporary_file:
+        temporary_path = Path(temporary_file.name)
+
+    credential = DefaultAzureCredential()
+    try:
+        with BlobServiceClient(
+            account_url=account_url, credential=credential
+        ) as service:
+            blob = service.get_blob_client(
+                container=container_name,
+                blob=blob_name,
+            )
+            with temporary_path.open("wb") as output:
+                blob.download_blob().readinto(output)
+        temporary_path.replace(DATA_CACHE_PATH)
+    finally:
+        credential.close()
+        temporary_path.unlink(missing_ok=True)
+
+    return DATA_CACHE_PATH
 
 
 def load_accidents(path: Path) -> list[dict]:
@@ -76,7 +130,7 @@ def load_accidents(path: Path) -> list[dict]:
     ]
 
 
-ACCIDENTS = load_accidents(DATA_PATH)
+ACCIDENTS = load_accidents(resolve_data_path())
 YEARS = sorted({accident["year"] for accident in ACCIDENTS})
 
 
