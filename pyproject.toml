@@ -1,0 +1,11 @@
+[project]
+name = "statbel"
+version = "0.1.0"
+description = "Belgian statistics"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "dash>=4.5,<4.6",
+    "pyarrow>=25.0.1",
+    "pyproj>=3.7.1",
+]
