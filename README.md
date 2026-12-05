@@ -35,3 +35,8 @@ access.
 
 To load the file from another location, set `STATBEL_DATA_PATH` to its path
 before starting the app.
+
+## Deployment
+
+See [DEPLOY.md](DEPLOY.md) for Azure App Service and Google Cloud Run deployment
+instructions.
