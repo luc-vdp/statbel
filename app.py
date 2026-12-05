@@ -2,8 +2,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from azure.identity import DefaultAzureCredential
-from azure.storage.blob import BlobServiceClient
+from google.cloud import storage
 import plotly.graph_objects as go
 import pyarrow.parquet as pq
 from dash import Dash, Input, Output, dcc, html
@@ -27,54 +26,70 @@ CLASS_COLORS = {
 
 
 def resolve_data_path() -> Path:
+    """Resolve local dataset or download it from Google Cloud Storage."""
+
+    # 1. Explicit local path
     configured_path = os.environ.get("STATBEL_DATA_PATH")
+
     if configured_path:
         path = Path(configured_path)
+
         if not path.is_file():
-            raise FileNotFoundError(f"Accident dataset not found at {path}.")
+            raise FileNotFoundError(
+                f"Dataset not found at {path}"
+            )
+
         return path
+
+    # 2. Google Cloud Storage
+    bucket_name = os.environ.get("STATBEL_GCS_BUCKET")
+    blob_name = os.environ.get(
+        "STATBEL_GCS_BLOB",
+        "OPENDATA_MAP_2017-2024.parquet"
+    )
+
+    if bucket_name:
+
+        # Use cached file if already downloaded
+        if DATA_CACHE_PATH.is_file():
+            return DATA_CACHE_PATH
+
+        DATA_CACHE_PATH.parent.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
+        client = storage.Client()
+        bucket = client.bucket(bucket_name)
+        blob = bucket.blob(blob_name)
+
+        # Download to temporary file first
+        with tempfile.NamedTemporaryFile(
+            dir=DATA_CACHE_PATH.parent,
+            prefix="accidents-",
+            suffix=".parquet",
+            delete=False
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+
+        try:
+            blob.download_to_filename(str(temporary_path))
+
+            temporary_path.replace(DATA_CACHE_PATH)
+
+        finally:
+            temporary_path.unlink(missing_ok=True)
+
+        return DATA_CACHE_PATH
+
+    # 3. Local fallback for development
     if DATA_PATH.is_file():
         return DATA_PATH
 
-    account_url = os.environ.get("STATBEL_STORAGE_ACCOUNT_URL")
-    container_name = os.environ.get("STATBEL_BLOB_CONTAINER")
-    blob_name = os.environ.get("STATBEL_BLOB_NAME")
-    if not all((account_url, container_name, blob_name)):
-        raise FileNotFoundError(
-            f"Accident dataset not found at {DATA_PATH}. For Azure Blob Storage, "
-            "set STATBEL_STORAGE_ACCOUNT_URL, STATBEL_BLOB_CONTAINER, and "
-            "STATBEL_BLOB_NAME."
-        )
-    if DATA_CACHE_PATH.is_file():
-        return DATA_CACHE_PATH
-
-    DATA_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        dir=DATA_CACHE_PATH.parent,
-        prefix="accidents-",
-        suffix=".parquet",
-        delete=False,
-    ) as temporary_file:
-        temporary_path = Path(temporary_file.name)
-
-    credential = DefaultAzureCredential()
-    try:
-        with BlobServiceClient(
-            account_url=account_url, credential=credential
-        ) as service:
-            blob = service.get_blob_client(
-                container=container_name,
-                blob=blob_name,
-            )
-            with temporary_path.open("wb") as output:
-                blob.download_blob().readinto(output)
-        temporary_path.replace(DATA_CACHE_PATH)
-    finally:
-        credential.close()
-        temporary_path.unlink(missing_ok=True)
-
-    return DATA_CACHE_PATH
-
+    raise FileNotFoundError(
+        "No dataset found. Configure STATBEL_GCS_BUCKET "
+        "or STATBEL_DATA_PATH."
+    )
 
 def load_accidents(path: Path) -> list[dict]:
     if not path.is_file():

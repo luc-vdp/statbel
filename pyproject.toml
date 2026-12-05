@@ -5,9 +5,8 @@ description = "Belgian statistics"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "azure-identity>=1.27.0",
-    "azure-storage-blob>=12.31.1",
     "dash>=4.5,<4.6",
+    "google-cloud-storage>=3.17.3",
     "gunicorn>=27.0.1",
     "pyarrow>=25.0.1",
     "pyproj>=3.7.1",
